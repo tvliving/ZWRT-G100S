@@ -1,0 +1,216 @@
+name: Build ZWRT G100S (Argon + iStore)
+
+# Builds every ZTE ZX279133 profile supported by this repository with the
+# Argon theme (default) and the iStore market preinstalled. Feeds stay pinned
+# to feeds.conf.default; only the 4 iStore packages are vendored at build time.
+# Each matrix job publishes its own Release tagged with -r<run_number>.
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: 'Device profile to build (all = all 8 supported models)'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - zte_zxslc-sr1010
+          - zte_zxslc-sr1010-max
+          - star_sg350h
+          - cmdc_hx5-9salite
+          - zte_f7005mv3
+          - zte_g7615
+          - zte_g7615av5
+          - zte_g100s-17n3
+      publish_release:
+        description: 'Publish a GitHub Release per model'
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-zwrt-g100s-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Resolve profiles
+    runs-on: ubuntu-latest
+    outputs:
+      models: ${{ steps.set.outputs.models }}
+    steps:
+      - id: set
+        run: |
+          ALL='["zte_zxslc-sr1010","zte_zxslc-sr1010-max","star_sg350h","cmdc_hx5-9salite","zte_f7005mv3","zte_g7615","zte_g7615av5","zte_g100s-17n3"]'
+          if [ "${{ inputs.model }}" = "all" ]; then
+            echo "models=$ALL" >> "$GITHUB_OUTPUT"
+          else
+            echo "models=[\"${{ inputs.model }}\"]" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: prepare
+    name: Build ${{ matrix.model }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 480
+    strategy:
+      fail-fast: false
+      matrix:
+        model: ${{ fromJson(needs.prepare.outputs.models) }}
+    env:
+      MODEL: ${{ matrix.model }}
+      TZ: Asia/Shanghai
+
+    steps:
+      - name: Checkout ZWRT-G100S
+        uses: actions/checkout@v4
+
+      - name: Free disk space on runner
+        run: |
+          df -h
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/boost
+          sudo docker image prune --all --force || true
+          df -h
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -y
+          PKGS=(
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential
+            bzip2 ccache clang cmake cpio curl device-tree-compiler fastjar flex gawk gettext
+            git gnutls-dev gperf haveged help2man intltool libelf-dev libglib2.0-dev
+            libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev libncurses-dev libpython3-dev
+            libreadline-dev libssl-dev libtool libyaml-dev libz-dev lld llvm lrzsz
+            ninja-build p7zip p7zip-full patch pkgconf python3 python3-pip python3-ply
+            python3-docutils python3-pyelftools qemu-utils re2c rsync scons squashfs-tools
+            subversion swig texinfo unzip vim wget xmlto xxd zlib1g-dev zstd file
+            gcc-multilib g++-multilib lib32gcc-s1 libc6-dev-i386
+          )
+          AVAIL=()
+          for p in "${PKGS[@]}"; do
+            if apt-cache show "$p" >/dev/null 2>&1; then AVAIL+=("$p"); fi
+          done
+          sudo apt-get install -y "${AVAIL[@]}"
+
+      - name: Restore dl/ cache
+        uses: actions/cache/restore@v4
+        with:
+          path: dl
+          key: zwrt-g100s-dl-${{ hashFiles('feeds.conf.default') }}
+          restore-keys: zwrt-g100s-dl-
+
+      - name: Restore ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: zwrt-g100s-ccache-${{ github.sha }}
+          restore-keys: zwrt-g100s-ccache-
+
+      - name: Configure ccache
+        run: |
+          mkdir -p .ccache
+          CCACHE_DIR="$PWD/.ccache" ccache -M 4G
+          CCACHE_DIR="$PWD/.ccache" ccache -z
+
+      - name: Update and install feeds
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Inject Argon default theme and iStore market
+        run: |
+          bash scripts/inject-istore.sh "$PWD"
+          grep -q 'luci-app-store' package/luci-app-store/Makefile
+          ! grep -q '@(x86_64||aarch64)' package/luci-app-store/Makefile
+          test -x files/etc/uci-defaults/99-zwrt-argon-istore
+
+      - name: Configure .config
+        run: |
+          cat > .config <<EOF
+          CONFIG_TARGET_zte_zx279133_DEVICE_${MODEL}=y
+          CONFIG_DEVEL=y
+          CONFIG_CCACHE=y
+          CONFIG_LUCI_LANG_zh_Hans=y
+          CONFIG_PACKAGE_luci-theme-argon=y
+          CONFIG_PACKAGE_luci-app-store=y
+          CONFIG_PACKAGE_taskd=y
+          CONFIG_PACKAGE_luci-lib-taskd=y
+          CONFIG_PACKAGE_luci-lib-xterm=y
+          EOF
+          make defconfig
+          # Defconfig silently drops unknown symbols; fail loudly instead of shipping a
+          # firmware without Argon / iStore / the requested device profile.
+          for sym in \
+            "CONFIG_TARGET_zte_zx279133_DEVICE_${MODEL}=y" \
+            "CONFIG_PACKAGE_luci-theme-argon=y" \
+            "CONFIG_PACKAGE_luci-app-store=y" \
+            "CONFIG_PACKAGE_taskd=y" \
+            "CONFIG_PACKAGE_luci-lib-taskd=y" \
+            "CONFIG_PACKAGE_luci-lib-xterm=y"; do
+            grep -qx "$sym" .config || { echo "::error::defconfig dropped $sym"; exit 1; }
+          done
+          cp .config "build-${MODEL}.config"
+
+      - name: Download sources
+        run: |
+          for attempt in 1 2 3; do
+            if make download -j"$(nproc)"; then break; fi
+            [ "$attempt" -eq 3 ] && exit 1
+            sleep $((attempt * 10))
+          done
+
+      - name: Build firmware
+        run: |
+          (set +o pipefail; yes "" | make -j"$(nproc)") || make -j1 V=s < /dev/null
+
+      - name: Collect images
+        run: |
+          mkdir -p out
+          find bin/targets/zte/zx279133 -maxdepth 1 -type f \
+            \( -name '*squashfs-sysupgrade.bin' -o -name '*initramfs*.itb' -o -name '*.manifest' -o -name 'sha256sums*' \) \
+            -exec cp -f {} out/ \;
+          ls -lh out/
+          [ -n "$(find out -name '*.bin' -o -name '*.itb')" ] || { echo "::error::No firmware image produced"; exit 1; }
+          (cd out && sha256sum * > sha256sums.txt)
+          cp "build-${MODEL}.config" out/build.config
+
+      - name: Save dl/ cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: dl
+          key: zwrt-g100s-dl-${{ hashFiles('feeds.conf.default') }}-${{ github.run_id }}-${{ matrix.model }}
+
+      - name: Save ccache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: zwrt-g100s-ccache-${{ github.sha }}-${{ github.run_id }}-${{ matrix.model }}
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: zwrt-g100s-${{ matrix.model }}-${{ github.run_id }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish Release
+        if: ${{ inputs.publish_release }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          DATE="$(date +%Y%m%d)"
+          TAG="ZWRT-G100S-${MODEL}-${DATE}-r${GITHUB_RUN_NUMBER}"
+          gh release view "$TAG" >/dev/null 2>&1 || \
+            gh release create "$TAG" --title "$TAG" --target "$GITHUB_SHA" \
+              --notes "ZWRT-G100S (${MODEL}) — Argon theme + iStore market
+          - 主题：Argon（默认）+ 简体中文
+          - 软件中心：iStore（luci-app-store + taskd）
+          - 运行：https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          gh release upload "$TAG" out/* --clobber
