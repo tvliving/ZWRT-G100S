@@ -134,6 +134,7 @@ jobs:
           CONFIG_TARGET_zte_zx279133_DEVICE_${MODEL}=y
           CONFIG_DEVEL=y
           CONFIG_CCACHE=y
+          # CONFIG_USE_APK is not set
           CONFIG_LUCI_LANG_zh_Hans=y
           CONFIG_PACKAGE_luci-theme-argon=y
           CONFIG_PACKAGE_luci-app-store=y
@@ -153,6 +154,9 @@ jobs:
             "CONFIG_PACKAGE_luci-lib-xterm=y"; do
             grep -qx "$sym" .config || { echo "::error::defconfig dropped $sym"; exit 1; }
           done
+          if grep -qx 'CONFIG_USE_APK=y' .config; then
+            echo "::error::CONFIG_USE_APK=y detected; IPK (opkg) is mandatory"; exit 1
+          fi
           cp .config "build-${MODEL}.config"
 
       - name: Download sources
