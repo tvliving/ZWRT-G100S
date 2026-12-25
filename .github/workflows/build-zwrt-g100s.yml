@@ -147,7 +147,7 @@ jobs:
           EOF
           make defconfig > defconfig.log 2>&1 || { tail -n 80 defconfig.log; exit 1; }
           echo "=== luci-app-store Kconfig block ==="
-          grep -n -A20 '^config PACKAGE_luci-app-store$' tmp/.config-package.in || true
+          grep -n -A20 'config PACKAGE_luci-app-store' tmp/.config-package.in || true
           echo "=== .config iStore/Argon lines ==="
           grep -nE 'luci-app-store|luci-lib-taskd|CONFIG_PACKAGE_taskd|luci-lib-xterm|luci-theme-argon' .config || true
           echo "=== defconfig warnings/errors (excluding recursive dependency) ==="
