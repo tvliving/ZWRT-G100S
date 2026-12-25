@@ -1,0 +1,49 @@
+name: Publish Release from existing run (no rebuild)
+
+# Publishes the firmware already built by a successful Actions run, without
+# recompiling. Useful when a verification run was triggered with
+# publish_release=false or when a release needs to be re-synced.
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Actions run ID containing firmware artifacts'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_RUN: ${{ inputs.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download artifacts from source run
+        run: |
+          gh run download "$SOURCE_RUN" -R "$GITHUB_REPOSITORY" -D dl_artifacts
+          find dl_artifacts -type f -printf '%P  %s bytes\n'
+
+      - name: Publish Release
+        run: |
+          RN="$(gh run view "$SOURCE_RUN" -R "$GITHUB_REPOSITORY" --json runNumber --jq .runNumber)"
+          SHA="$(gh run view "$SOURCE_RUN" -R "$GITHUB_REPOSITORY" --json headSha --jq .headSha)"
+          mkdir -p release_assets
+          find dl_artifacts -type f ! -name 'build.config' -exec cp -f {} release_assets/ \;
+          ls -lh release_assets/
+          [ -n "$(find release_assets -name '*.bin' -o -name '*.itb')" ] || { echo "::error::No firmware image in run $SOURCE_RUN"; exit 1; }
+          DATE="$(date +%Y%m%d)"
+          TAG="ZWRT-G100S-zte_g100s-17n3-${DATE}-r${RN}"
+          NOTES="ZWRT-G100S (zte_g100s-17n3) — Argon theme + iStore market
+          - 主题：Argon（默认）+ 简体中文
+          - 软件中心：iStore（luci-app-store + taskd）
+          - 源运行：https://github.com/${GITHUB_REPOSITORY}/actions/runs/${SOURCE_RUN}"
+          gh release view "$TAG" >/dev/null 2>&1 || \
+            gh release create "$TAG" --title "$TAG" --target "$SHA" --notes "$NOTES"
+          gh release upload "$TAG" release_assets/* --clobber
+          gh release view "$TAG" --json url,assets --jq '.url + "  assets=" + (.assets|length|tostring)'
