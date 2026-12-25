@@ -42,10 +42,16 @@ if grep -q '@(x86_64||aarch64)' "$TOP/package/luci-app-store/Makefile"; then
 fi
 
 defaults="$SCRIPT_DIR/../files/etc/uci-defaults/99-zwrt-argon-istore"
+target="$TOP/files/etc/uci-defaults/99-zwrt-argon-istore"
 if [ -f "$defaults" ]; then
-  mkdir -p "$TOP/files/etc/uci-defaults"
-  cp -f "$defaults" "$TOP/files/etc/uci-defaults/99-zwrt-argon-istore"
-  chmod 0755 "$TOP/files/etc/uci-defaults/99-zwrt-argon-istore"
+  mkdir -p "$(dirname "$target")"
+  # When TOP is the repository itself, defaults and target are the same file.
+  if [ "$defaults" -ef "$target" ]; then
+    echo "[*] Argon/iStore defaults already in place: $target"
+  else
+    cp -f "$defaults" "$target"
+  fi
+  chmod 0755 "$target"
 fi
 
 echo "[+] iStore market injected (${PKGS[*]})"
