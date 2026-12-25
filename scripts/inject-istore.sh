@@ -36,6 +36,9 @@ for p in "${PKGS[@]}"; do
 done
 
 sed -i 's#@(x86_64||aarch64) ##' "$TOP/package/luci-app-store/Makefile"
+# Older OpenWrt base (e.g. ZTE zx279133) does not support versioned EXTRA_DEPENDS;
+# drop it so Kconfig never hides PACKAGE_luci-app-store.
+sed -i '/^LUCI_EXTRA_DEPENDS:/d' "$TOP/package/luci-app-store/Makefile"
 if grep -q '@(x86_64||aarch64)' "$TOP/package/luci-app-store/Makefile"; then
   echo "[ERROR] iStore arch constraint still present; defconfig would drop it" >&2
   exit 1
