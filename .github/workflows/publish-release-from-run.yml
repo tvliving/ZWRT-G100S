@@ -31,7 +31,7 @@ jobs:
 
       - name: Publish Release
         run: |
-          RN="$(gh run view "$SOURCE_RUN" -R "$GITHUB_REPOSITORY" --json runNumber --jq .runNumber)"
+          RN="$(gh run view "$SOURCE_RUN" -R "$GITHUB_REPOSITORY" --json number --jq .number)"
           SHA="$(gh run view "$SOURCE_RUN" -R "$GITHUB_REPOSITORY" --json headSha --jq .headSha)"
           mkdir -p release_assets
           find dl_artifacts -type f ! -name 'build.config' -exec cp -f {} release_assets/ \;
