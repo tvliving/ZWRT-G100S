@@ -39,6 +39,10 @@ sed -i 's#@(x86_64||aarch64) ##' "$TOP/package/luci-app-store/Makefile"
 # Older OpenWrt base (e.g. ZTE zx279133) does not support versioned EXTRA_DEPENDS;
 # drop it so Kconfig never hides PACKAGE_luci-app-store.
 sed -i '/^LUCI_EXTRA_DEPENDS:/d' "$TOP/package/luci-app-store/Makefile"
+# tar enables PACKAGE_TAR_XZ by default and requires xz-utils when it does.
+# Kconfig propagates that as `depends on !(PACKAGE_TAR_XZ) || PACKAGE_xz-utils`
+# on luci-app-store; select xz-utils explicitly so defconfig never drops it.
+sed -i 's/^\(LUCI_DEPENDS:=.*\)$/\1 +xz-utils/' "$TOP/package/luci-app-store/Makefile"
 if grep -q '@(x86_64||aarch64)' "$TOP/package/luci-app-store/Makefile"; then
   echo "[ERROR] iStore arch constraint still present; defconfig would drop it" >&2
   exit 1
