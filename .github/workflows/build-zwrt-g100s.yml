@@ -131,10 +131,13 @@ jobs:
       - name: Configure .config
         run: |
           cat > .config <<EOF
+          CONFIG_TARGET_zte=y
+          CONFIG_TARGET_zte_zx279133=y
           CONFIG_TARGET_zte_zx279133_DEVICE_${MODEL}=y
           CONFIG_DEVEL=y
           CONFIG_CCACHE=y
           # CONFIG_USE_APK is not set
+          # CONFIG_PACKAGE_luci-app-argon-config is not set
           CONFIG_LUCI_LANG_zh_Hans=y
           CONFIG_PACKAGE_luci-theme-argon=y
           CONFIG_PACKAGE_luci-app-store=y
@@ -146,6 +149,8 @@ jobs:
           # Defconfig silently drops unknown symbols; fail loudly instead of shipping a
           # firmware without Argon / iStore / the requested device profile.
           for sym in \
+            "CONFIG_TARGET_zte=y" \
+            "CONFIG_TARGET_zte_zx279133=y" \
             "CONFIG_TARGET_zte_zx279133_DEVICE_${MODEL}=y" \
             "CONFIG_PACKAGE_luci-theme-argon=y" \
             "CONFIG_PACKAGE_luci-app-store=y" \
