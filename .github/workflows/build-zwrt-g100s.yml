@@ -145,7 +145,13 @@ jobs:
           CONFIG_PACKAGE_luci-lib-taskd=y
           CONFIG_PACKAGE_luci-lib-xterm=y
           EOF
-          make defconfig
+          make defconfig > defconfig.log 2>&1 || { tail -n 80 defconfig.log; exit 1; }
+          echo "=== luci-app-store Kconfig block ==="
+          grep -n -A20 '^config PACKAGE_luci-app-store$' tmp/.config-package.in || true
+          echo "=== .config iStore/Argon lines ==="
+          grep -nE 'luci-app-store|luci-lib-taskd|CONFIG_PACKAGE_taskd|luci-lib-xterm|luci-theme-argon' .config || true
+          echo "=== defconfig warnings/errors (excluding recursive dependency) ==="
+          grep -E 'WARNING|error:|unable' defconfig.log | grep -v 'recursive dependency' | head -40 || true
           # Defconfig silently drops unknown symbols; fail loudly instead of shipping a
           # firmware without Argon / iStore / the requested device profile.
           for sym in \
